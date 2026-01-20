@@ -15,17 +15,8 @@ fn add_list_remove_roundtrip() {
 
     sshm(home.path())
         .args([
-            "add",
-            "--name",
-            "prod-api",
-            "--host",
-            "1.2.3.4",
-            "--user",
-            "ubuntu",
-            "--tag",
-            "prod",
-            "--tag",
-            "aws",
+            "add", "--name", "prod-api", "--host", "1.2.3.4", "--user", "ubuntu", "--tag", "prod",
+            "--tag", "aws",
         ])
         .assert()
         .success();

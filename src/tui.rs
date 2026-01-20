@@ -188,11 +188,7 @@ impl HostForm {
             user: host.user.clone(),
             port: host.port.map(|p| p.to_string()).unwrap_or_default(),
             identity_file: host.identity_file.clone().unwrap_or_default(),
-            tags: host
-                .tags
-                .as_ref()
-                .map(|t| t.join(", "))
-                .unwrap_or_default(),
+            tags: host.tags.as_ref().map(|t| t.join(", ")).unwrap_or_default(),
             error: None,
         }
     }
@@ -314,10 +310,7 @@ struct DeleteConfirm {
     error: Option<String>,
 }
 
-fn run_loop(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    app: &mut App,
-) -> Result<()> {
+fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> Result<()> {
     loop {
         let hosts = app.visible_hosts();
         let commands = app.visible_commands();
@@ -348,7 +341,12 @@ fn run_loop(
             let search_line = search_line(app);
             let search = Paragraph::new(search_line).block(
                 Block::default()
-                    .title(Span::styled("SSHM", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
+                    .title(Span::styled(
+                        "SSHM",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ))
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(Color::DarkGray))
                     .padding(Padding::new(1, 1, 0, 0)),
@@ -362,7 +360,9 @@ fn run_loop(
 
             let (list_title, items): (&str, Vec<ListItem>) = match app.active_view {
                 ActiveView::Hosts => ("Hosts", hosts.iter().map(host_list_item).collect()),
-                ActiveView::Commands => ("Commands", commands.iter().map(command_list_item).collect()),
+                ActiveView::Commands => {
+                    ("Commands", commands.iter().map(command_list_item).collect())
+                }
             };
 
             let list = List::new(items)
@@ -370,7 +370,9 @@ fn run_loop(
                     Block::default()
                         .title(Span::styled(
                             list_title,
-                            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(Color::LightCyan)
+                                .add_modifier(Modifier::BOLD),
                         ))
                         .borders(Borders::ALL)
                         .border_style(Style::default().fg(Color::DarkGray))
@@ -389,18 +391,18 @@ fn run_loop(
                 ActiveView::Hosts => selected_host_detail_text(hosts.get(app.selected)),
                 ActiveView::Commands => selected_command_detail_text(commands.get(app.selected)),
             };
-            let detail = Paragraph::new(detail)
-                .wrap(Wrap { trim: false })
-                .block(
-                    Block::default()
-                        .title(Span::styled(
-                            "Details",
-                            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
-                        ))
-                        .borders(Borders::ALL)
-                        .border_style(Style::default().fg(Color::DarkGray))
-                        .padding(Padding::new(1, 1, 0, 0)),
-                );
+            let detail = Paragraph::new(detail).wrap(Wrap { trim: false }).block(
+                Block::default()
+                    .title(Span::styled(
+                        "Details",
+                        Style::default()
+                            .fg(Color::LightCyan)
+                            .add_modifier(Modifier::BOLD),
+                    ))
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::DarkGray))
+                    .padding(Padding::new(1, 1, 0, 0)),
+            );
             f.render_widget(detail, main[1]);
 
             let bottom = bottom_line(app);
@@ -512,20 +514,18 @@ fn handle_key(
                 app.selected += 1;
             }
         }
-        (KeyCode::Enter, _) => {
-            match app.active_view {
-                ActiveView::Hosts => {
-                    if let Some(h) = hosts.get(app.selected).cloned() {
-                        return Ok(Action::Connect(h));
-                    }
-                }
-                ActiveView::Commands => {
-                    if let Some(c) = commands.get(app.selected).cloned() {
-                        return Ok(Action::RunCommand(c));
-                    }
+        (KeyCode::Enter, _) => match app.active_view {
+            ActiveView::Hosts => {
+                if let Some(h) = hosts.get(app.selected).cloned() {
+                    return Ok(Action::Connect(h));
                 }
             }
-        }
+            ActiveView::Commands => {
+                if let Some(c) = commands.get(app.selected).cloned() {
+                    return Ok(Action::RunCommand(c));
+                }
+            }
+        },
         (KeyCode::Tab, _) => {
             if app.input_mode == InputMode::Normal && !app.show_help {
                 app.active_view = match app.active_view {
@@ -559,8 +559,7 @@ fn handle_key(
                     }
                     ActiveView::Commands => {
                         if let Some(command) = commands.get(app.selected) {
-                            app.modal =
-                                Some(Modal::EditCommand(CommandForm::new_edit(command)));
+                            app.modal = Some(Modal::EditCommand(CommandForm::new_edit(command)));
                             app.status = None;
                         }
                     }
@@ -601,7 +600,8 @@ fn handle_key(
             }
         }
         (KeyCode::Char(ch), _) => {
-            if app.input_mode == InputMode::Search && !key.modifiers.contains(KeyModifiers::CONTROL) {
+            if app.input_mode == InputMode::Search && !key.modifiers.contains(KeyModifiers::CONTROL)
+            {
                 app.search.push(ch);
                 app.selected = 0;
             }
@@ -624,9 +624,15 @@ fn host_auth_badge(host: &crate::model::Host) -> &'static str {
 fn host_list_item(host: &crate::model::Host) -> ListItem<'_> {
     let badge = host_auth_badge(host);
     let badge_style = match badge {
-        "key" => Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD),
-        "pw" => Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD),
-        _ => Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
+        "key" => Style::default()
+            .fg(Color::LightGreen)
+            .add_modifier(Modifier::BOLD),
+        "pw" => Style::default()
+            .fg(Color::LightYellow)
+            .add_modifier(Modifier::BOLD),
+        _ => Style::default()
+            .fg(Color::LightBlue)
+            .add_modifier(Modifier::BOLD),
     };
 
     let port = host.port.unwrap_or(22);
@@ -641,7 +647,12 @@ fn host_list_item(host: &crate::model::Host) -> ListItem<'_> {
         Span::raw("  "),
         Span::styled(format!("[{}]", badge), badge_style),
         Span::raw(" "),
-        Span::styled(host.name.clone(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            host.name.clone(),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ),
     ]);
 
     let line2 = Line::from(vec![
@@ -661,7 +672,9 @@ fn command_list_item(command: &crate::model::CommandPreset) -> ListItem<'_> {
         Span::raw("  "),
         Span::styled(
             command.name.clone(),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
         ),
     ]);
 
@@ -678,7 +691,9 @@ fn selected_host_detail_text(host: Option<&crate::model::Host>) -> Text<'static>
         return Text::from(vec![
             Line::from(Span::styled(
                 "No hosts",
-                Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
             )),
             Line::from(""),
             Line::from("Use `sshm add ...` to create your first entry."),
@@ -689,7 +704,9 @@ fn selected_host_detail_text(host: Option<&crate::model::Host>) -> Text<'static>
     let mut lines = Vec::new();
     lines.push(Line::from(Span::styled(
         host.name.clone(),
-        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::White)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
@@ -700,7 +717,9 @@ fn selected_host_detail_text(host: Option<&crate::model::Host>) -> Text<'static>
         Span::styled("Auth: ", Style::default().fg(Color::DarkGray)),
         Span::styled(
             host_auth_badge(host).to_string(),
-            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
         ),
     ]));
     if let Some(identity) = &host.identity_file {
@@ -724,7 +743,9 @@ fn selected_host_detail_text(host: Option<&crate::model::Host>) -> Text<'static>
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "Command",
-        Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
         ssh_command_preview(host),
@@ -738,7 +759,9 @@ fn selected_command_detail_text(command: Option<&crate::model::CommandPreset>) -
         return Text::from(vec![
             Line::from(Span::styled(
                 "No commands",
-                Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
             )),
             Line::from(""),
             Line::from("Use `sshm cmd add --name ... --cli ...` to create your first entry."),
@@ -748,7 +771,9 @@ fn selected_command_detail_text(command: Option<&crate::model::CommandPreset>) -
     let mut lines = Vec::new();
     lines.push(Line::from(Span::styled(
         command.name.clone(),
-        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::White)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
@@ -758,7 +783,9 @@ fn selected_command_detail_text(command: Option<&crate::model::CommandPreset>) -
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "CLI",
-        Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
         command.cli.clone(),
@@ -784,7 +811,12 @@ fn ssh_command_preview(host: &crate::model::Host) -> String {
 fn bottom_line(app: &App) -> Line<'static> {
     if app.show_help {
         return Line::from(vec![
-            Span::styled("Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Esc",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" close help"),
         ]);
     }
@@ -842,8 +874,12 @@ fn search_line(app: &App) -> Line<'static> {
         InputMode::Search => "SEARCH",
     };
     let mode_style = match app.input_mode {
-        InputMode::Normal => Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
-        InputMode::Search => Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD),
+        InputMode::Normal => Style::default()
+            .fg(Color::LightBlue)
+            .add_modifier(Modifier::BOLD),
+        InputMode::Search => Style::default()
+            .fg(Color::LightGreen)
+            .add_modifier(Modifier::BOLD),
     };
     let query = match app.input_mode {
         InputMode::Normal => app.search.clone(),
@@ -1147,30 +1183,77 @@ fn submit_command_form_inner(app: &mut App, is_edit: bool, form: &mut CommandFor
 }
 
 fn add_form_text(form: &HostForm) -> Text<'static> {
-    let active = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let active = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
     let label = Style::default().fg(Color::DarkGray);
     let value = Style::default().fg(Color::White);
 
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled("Tab", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Tab",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" next  "),
         Span::styled(
             "Shift-Tab",
-            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" prev  "),
-        Span::styled("Enter", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Enter",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" save  "),
-        Span::styled("Esc", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Esc",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" cancel"),
     ]));
     lines.push(Line::from(""));
 
-    lines.extend(render_add_field("Name", &form.name, form.field == AddField::Name, label, value, active));
-    lines.extend(render_add_field("Host", &form.host, form.field == AddField::Host, label, value, active));
-    lines.extend(render_add_field("User", &form.user, form.field == AddField::User, label, value, active));
-    lines.extend(render_add_field("Port", &form.port, form.field == AddField::Port, label, value, active));
+    lines.extend(render_add_field(
+        "Name",
+        &form.name,
+        form.field == AddField::Name,
+        label,
+        value,
+        active,
+    ));
+    lines.extend(render_add_field(
+        "Host",
+        &form.host,
+        form.field == AddField::Host,
+        label,
+        value,
+        active,
+    ));
+    lines.extend(render_add_field(
+        "User",
+        &form.user,
+        form.field == AddField::User,
+        label,
+        value,
+        active,
+    ));
+    lines.extend(render_add_field(
+        "Port",
+        &form.port,
+        form.field == AddField::Port,
+        label,
+        value,
+        active,
+    ));
     lines.extend(render_add_field(
         "Identity File",
         &form.identity_file,
@@ -1179,20 +1262,32 @@ fn add_form_text(form: &HostForm) -> Text<'static> {
         value,
         active,
     ));
-    lines.extend(render_add_field("Tags", &form.tags, form.field == AddField::Tags, label, value, active));
+    lines.extend(render_add_field(
+        "Tags",
+        &form.tags,
+        form.field == AddField::Tags,
+        label,
+        value,
+        active,
+    ));
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled("Active: ", Style::default().fg(Color::DarkGray)),
         Span::styled(form.active_label().to_string(), active),
-        Span::styled("   Tags are comma-separated", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            "   Tags are comma-separated",
+            Style::default().fg(Color::DarkGray),
+        ),
     ]));
 
     if let Some(err) = &form.error {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             err.clone(),
-            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightRed)
+                .add_modifier(Modifier::BOLD),
         )));
     }
     Text::from(lines)
@@ -1207,7 +1302,9 @@ fn render_host_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &HostForm, tit
             Block::default()
                 .title(Span::styled(
                     title,
-                    Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::LightCyan)
+                        .add_modifier(Modifier::BOLD),
                 ))
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Cyan))
@@ -1217,22 +1314,41 @@ fn render_host_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &HostForm, tit
 }
 
 fn command_form_text(form: &CommandForm) -> Text<'static> {
-    let active = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let active = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
     let label = Style::default().fg(Color::DarkGray);
     let value = Style::default().fg(Color::White);
 
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled("Tab", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Tab",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" next  "),
         Span::styled(
             "Shift-Tab",
-            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" prev  "),
-        Span::styled("Enter", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Enter",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" save  "),
-        Span::styled("Esc", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Esc",
+            Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" cancel"),
     ]));
     lines.push(Line::from(""));
@@ -1264,7 +1380,9 @@ fn command_form_text(form: &CommandForm) -> Text<'static> {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             err.clone(),
-            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightRed)
+                .add_modifier(Modifier::BOLD),
         )));
     }
     Text::from(lines)
@@ -1279,7 +1397,9 @@ fn render_command_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &CommandFor
             Block::default()
                 .title(Span::styled(
                     title,
-                    Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::LightCyan)
+                        .add_modifier(Modifier::BOLD),
                 ))
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Cyan))
@@ -1298,18 +1418,18 @@ fn render_delete_confirm(
     let popup = centered_rect(60, 30, area);
     f.render_widget(Clear, popup);
     let text = delete_confirm_text(confirm, prompt);
-    let ui = Paragraph::new(text)
-        .wrap(Wrap { trim: false })
-        .block(
-            Block::default()
-                .title(Span::styled(
-                    title,
-                    Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
-                ))
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightRed))
-                .padding(Padding::new(1, 1, 0, 0)),
-        );
+    let ui = Paragraph::new(text).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .title(Span::styled(
+                title,
+                Style::default()
+                    .fg(Color::LightRed)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::LightRed))
+            .padding(Padding::new(1, 1, 0, 0)),
+    );
     f.render_widget(ui, popup);
 }
 
@@ -1317,19 +1437,34 @@ fn delete_confirm_text(confirm: &DeleteConfirm, prompt: &str) -> Text<'static> {
     let mut lines = vec![
         Line::from(prompt.to_string()),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                confirm.name.clone(),
-                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        Line::from(vec![Span::styled(
+            confirm.name.clone(),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        )]),
         Line::from(""),
         Line::from(vec![
-            Span::styled("y", Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "y",
+                Style::default()
+                    .fg(Color::LightGreen)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" confirm   "),
-            Span::styled("n", Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "n",
+                Style::default()
+                    .fg(Color::LightYellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" cancel   "),
-            Span::styled("Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Esc",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" close"),
         ]),
     ];
@@ -1337,7 +1472,9 @@ fn delete_confirm_text(confirm: &DeleteConfirm, prompt: &str) -> Text<'static> {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             err.clone(),
-            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightRed)
+                .add_modifier(Modifier::BOLD),
         )));
     }
     Text::from(lines)
@@ -1391,7 +1528,12 @@ fn render_add_field(
         Span::styled(format!("{name}:"), label_style)
     };
     let value = Span::styled(value.to_string(), value_style);
-    vec![Line::from(vec![Span::raw(prefix), label, Span::raw(" "), value])]
+    vec![Line::from(vec![
+        Span::raw(prefix),
+        label,
+        Span::raw(" "),
+        value,
+    ])]
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {

@@ -68,7 +68,11 @@ impl HostStore {
     pub fn list(&self, tag: Option<&str>) -> Vec<Host> {
         let mut hosts: Vec<Host> = self.hosts_by_name.values().cloned().collect();
         if let Some(t) = tag {
-            hosts.retain(|h| h.tags.as_ref().is_some_and(|tags| tags.iter().any(|x| x == t)));
+            hosts.retain(|h| {
+                h.tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.iter().any(|x| x == t))
+            });
         }
         hosts
     }
@@ -156,14 +160,12 @@ impl CommandStore {
         if self.commands_by_name.contains_key(&command.name) {
             return Err(format!("Duplicate command name: {}", command.name));
         }
-        self.commands_by_name
-            .insert(command.name.clone(), command);
+        self.commands_by_name.insert(command.name.clone(), command);
         Ok(())
     }
 
     pub fn upsert(&mut self, command: CommandPreset) {
-        self.commands_by_name
-            .insert(command.name.clone(), command);
+        self.commands_by_name.insert(command.name.clone(), command);
     }
 
     pub fn remove(&mut self, name: &str) -> Option<CommandPreset> {
@@ -213,9 +215,7 @@ fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         .ok_or_else(|| anyhow!("Invalid path: {}", path.display()))?;
     let tmp_path = dir.join(format!(
         ".{}.tmp",
-        path.file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
     let data = serde_json::to_vec_pretty(value)?;
 

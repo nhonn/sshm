@@ -14,12 +14,16 @@ struct App {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    Connect { name: String },
+    Connect {
+        name: String,
+    },
     List {
         #[arg(long)]
         tag: Option<String>,
     },
-    Remove { name: String },
+    Remove {
+        name: String,
+    },
     Add {
         #[arg(long)]
         name: String,
@@ -53,14 +57,20 @@ enum CmdCommand {
         cli: String,
     },
     List,
-    Show { name: String },
+    Show {
+        name: String,
+    },
     Set {
         name: String,
         #[arg(long)]
         cli: String,
     },
-    Remove { name: String },
-    Run { name: String },
+    Remove {
+        name: String,
+    },
+    Run {
+        name: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

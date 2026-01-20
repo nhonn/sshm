@@ -21,4 +21,3 @@ pub fn run_cli(cli: &str) -> Result<ExitStatus> {
         Err(anyhow!("command exited with {}", status))
     }
 }
-

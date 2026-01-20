@@ -57,9 +57,11 @@ pub fn clear_password(host: &Host) -> Result<()> {
     let Some(password_ref) = &host.password_ref else {
         return Ok(());
     };
-    let kc = SecKeychain::default_for_domain(security_framework::os::macos::keychain::SecPreferencesDomain::User)?;
+    let kc = SecKeychain::default_for_domain(
+        security_framework::os::macos::keychain::SecPreferencesDomain::User,
+    )?;
     if let Ok((_pw, item)) = kc.find_generic_password(&service_name(), password_ref) {
-        let _ = item.delete();
+        item.delete();
     }
     remove_secret_ref(password_ref)?;
     let mut store = HostStore::load_default()?;
@@ -78,7 +80,9 @@ pub fn get_password(host: &Host) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let Some(password_ref) = &host.password_ref else {
         return Ok(None);
     };
-    let kc = SecKeychain::default_for_domain(security_framework::os::macos::keychain::SecPreferencesDomain::User)?;
+    let kc = SecKeychain::default_for_domain(
+        security_framework::os::macos::keychain::SecPreferencesDomain::User,
+    )?;
     let (pw, _item) = kc
         .find_generic_password(&service_name(), password_ref)
         .with_context(|| format!("Password not found for {}", host.name))?;
@@ -113,7 +117,9 @@ fn remove_secret_ref(key: &str) -> Result<()> {
 
 fn read_secrets_file(path: &Path) -> Result<SecretsFile> {
     if !path.exists() {
-        return Ok(SecretsFile { entries: BTreeMap::new() });
+        return Ok(SecretsFile {
+            entries: BTreeMap::new(),
+        });
     }
     ensure_safe_file(path)?;
     let mut f = File::open(path)?;
@@ -165,9 +171,7 @@ fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         .ok_or_else(|| anyhow!("Invalid path: {}", path.display()))?;
     let tmp_path = dir.join(format!(
         ".{}.tmp",
-        path.file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
     let data = serde_json::to_vec_pretty(value)?;
 

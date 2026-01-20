@@ -157,7 +157,8 @@ mod tests {
 
     #[test]
     fn command_preset_json_roundtrip() {
-        let preset = CommandPreset::new("hello".to_string(), "/bin/echo hello".to_string()).unwrap();
+        let preset =
+            CommandPreset::new("hello".to_string(), "/bin/echo hello".to_string()).unwrap();
         let json = serde_json::to_string(&preset).unwrap();
         let parsed: CommandPreset = serde_json::from_str(&json).unwrap();
         assert_eq!(preset, parsed);
