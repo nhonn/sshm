@@ -52,6 +52,7 @@ struct App {
     input_mode: InputMode,
     show_help: bool,
     status: Option<String>,
+    modal: Option<Modal>,
 }
 
 impl App {
@@ -67,6 +68,7 @@ impl App {
             input_mode: InputMode::Normal,
             show_help: false,
             status: None,
+            modal: None,
         }
     }
 
@@ -93,6 +95,123 @@ enum Action {
     None,
     Exit,
     Connect(crate::model::Host),
+}
+
+enum Modal {
+    AddHost(HostForm),
+    EditHost(HostForm),
+    DeleteHost(DeleteConfirm),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AddField {
+    Name,
+    Host,
+    User,
+    Port,
+    IdentityFile,
+    Tags,
+}
+
+struct HostForm {
+    field: AddField,
+    original_name: Option<String>,
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
+    password_ref: Option<String>,
+    name: String,
+    host: String,
+    user: String,
+    port: String,
+    identity_file: String,
+    tags: String,
+    error: Option<String>,
+}
+
+impl HostForm {
+    fn new_add() -> Self {
+        Self {
+            field: AddField::Name,
+            original_name: None,
+            created_at: None,
+            password_ref: None,
+            name: String::new(),
+            host: String::new(),
+            user: String::new(),
+            port: String::new(),
+            identity_file: String::new(),
+            tags: String::new(),
+            error: None,
+        }
+    }
+
+    fn new_edit(host: &crate::model::Host) -> Self {
+        Self {
+            field: AddField::Name,
+            original_name: Some(host.name.clone()),
+            created_at: Some(host.created_at),
+            password_ref: host.password_ref.clone(),
+            name: host.name.clone(),
+            host: host.host.clone(),
+            user: host.user.clone(),
+            port: host.port.map(|p| p.to_string()).unwrap_or_default(),
+            identity_file: host.identity_file.clone().unwrap_or_default(),
+            tags: host
+                .tags
+                .as_ref()
+                .map(|t| t.join(", "))
+                .unwrap_or_default(),
+            error: None,
+        }
+    }
+
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            AddField::Name => AddField::Host,
+            AddField::Host => AddField::User,
+            AddField::User => AddField::Port,
+            AddField::Port => AddField::IdentityFile,
+            AddField::IdentityFile => AddField::Tags,
+            AddField::Tags => AddField::Name,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            AddField::Name => AddField::Tags,
+            AddField::Host => AddField::Name,
+            AddField::User => AddField::Host,
+            AddField::Port => AddField::User,
+            AddField::IdentityFile => AddField::Port,
+            AddField::Tags => AddField::IdentityFile,
+        };
+    }
+
+    fn active_mut(&mut self) -> &mut String {
+        match self.field {
+            AddField::Name => &mut self.name,
+            AddField::Host => &mut self.host,
+            AddField::User => &mut self.user,
+            AddField::Port => &mut self.port,
+            AddField::IdentityFile => &mut self.identity_file,
+            AddField::Tags => &mut self.tags,
+        }
+    }
+
+    fn active_label(&self) -> &'static str {
+        match self.field {
+            AddField::Name => "Name",
+            AddField::Host => "Host",
+            AddField::User => "User",
+            AddField::Port => "Port",
+            AddField::IdentityFile => "Identity File",
+            AddField::Tags => "Tags",
+        }
+    }
+}
+
+struct DeleteConfirm {
+    name: String,
+    error: Option<String>,
 }
 
 fn run_loop(
@@ -185,6 +304,14 @@ fn run_loop(
                     .block(Block::default().title("Help").borders(Borders::ALL));
                 f.render_widget(help, popup);
             }
+
+            if let Some(modal) = &app.modal {
+                match modal {
+                    Modal::AddHost(form) => render_host_form(f, area, form, "Add Host"),
+                    Modal::EditHost(form) => render_host_form(f, area, form, "Edit Host"),
+                    Modal::DeleteHost(confirm) => render_delete_confirm(f, area, confirm),
+                }
+            }
         })?;
 
         if event::poll(Duration::from_millis(100))? {
@@ -213,6 +340,10 @@ fn run_loop(
 }
 
 fn handle_key(app: &mut App, key: KeyEvent, hosts: &[crate::model::Host]) -> Result<Action> {
+    if app.modal.is_some() {
+        return handle_modal_key(app, key);
+    }
+
     match (key.code, key.modifiers) {
         (KeyCode::Esc, _) => {
             if app.show_help {
@@ -243,6 +374,31 @@ fn handle_key(app: &mut App, key: KeyEvent, hosts: &[crate::model::Host]) -> Res
         }
         (KeyCode::Char('/'), _) => {
             app.input_mode = InputMode::Search;
+        }
+        (KeyCode::Char('a'), _) => {
+            if app.input_mode == InputMode::Normal && !app.show_help {
+                app.modal = Some(Modal::AddHost(HostForm::new_add()));
+                app.status = None;
+            }
+        }
+        (KeyCode::Char('e'), _) => {
+            if app.input_mode == InputMode::Normal && !app.show_help {
+                if let Some(host) = hosts.get(app.selected) {
+                    app.modal = Some(Modal::EditHost(HostForm::new_edit(host)));
+                    app.status = None;
+                }
+            }
+        }
+        (KeyCode::Char('d'), _) => {
+            if app.input_mode == InputMode::Normal && !app.show_help {
+                if let Some(host) = hosts.get(app.selected) {
+                    app.modal = Some(Modal::DeleteHost(DeleteConfirm {
+                        name: host.name.clone(),
+                        error: None,
+                    }));
+                    app.status = None;
+                }
+            }
         }
         (KeyCode::Char('?'), _) => {
             app.show_help = !app.show_help;
@@ -392,7 +548,7 @@ fn bottom_line(app: &App) -> Line<'static> {
     }
 
     let base = match app.input_mode {
-        InputMode::Normal => "↑/↓ navigate   Enter connect   / search   ? help   Esc exit",
+        InputMode::Normal => "↑/↓ navigate   Enter connect   a add   e edit   d delete   / search   ? help   Esc exit",
         InputMode::Search => "Type to search   Backspace delete   Esc done   Enter connect",
     };
 
@@ -412,6 +568,9 @@ fn help_text() -> Text<'static> {
         Line::from("Navigation"),
         Line::from("  ↑/↓      Move selection"),
         Line::from("  Enter    Connect (spawns system ssh)"),
+        Line::from("  a        Add host"),
+        Line::from("  e        Edit selected host"),
+        Line::from("  d        Delete selected host"),
         Line::from(""),
         Line::from("Search"),
         Line::from("  /        Enter search mode"),
@@ -443,8 +602,331 @@ fn search_line(app: &App) -> Line<'static> {
         Span::styled("Query: ", Style::default().fg(Color::DarkGray)),
         Span::raw(query),
         Span::raw("    "),
+        Span::styled("a add", Style::default().fg(Color::DarkGray)),
+        Span::raw("  "),
+        Span::styled("e edit", Style::default().fg(Color::DarkGray)),
+        Span::raw("  "),
+        Span::styled("d delete", Style::default().fg(Color::DarkGray)),
+        Span::raw("  "),
         Span::styled("? help", Style::default().fg(Color::DarkGray)),
     ])
+}
+
+fn handle_modal_key(app: &mut App, key: KeyEvent) -> Result<Action> {
+    let mut modal = match app.modal.take() {
+        Some(m) => m,
+        None => return Ok(Action::None),
+    };
+
+    let mut close_modal = false;
+    let mut status_to_set: Option<String> = None;
+
+    match &mut modal {
+        Modal::AddHost(form) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Tab, _) => form.next_field(),
+            (KeyCode::BackTab, _) => form.prev_field(),
+            (KeyCode::Backspace, _) => {
+                form.active_mut().pop();
+            }
+            (KeyCode::Enter, _) => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    form.prev_field();
+                } else if submit_host_form_inner(app, false, form) {
+                    close_modal = true;
+                    status_to_set = Some("host saved".to_string());
+                }
+            }
+            (KeyCode::Up, _) => form.prev_field(),
+            (KeyCode::Down, _) => form.next_field(),
+            (KeyCode::Char(ch), _) => {
+                if !key.modifiers.contains(KeyModifiers::CONTROL) {
+                    form.active_mut().push(ch);
+                }
+            }
+            _ => {}
+        },
+        Modal::EditHost(form) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Tab, _) => form.next_field(),
+            (KeyCode::BackTab, _) => form.prev_field(),
+            (KeyCode::Backspace, _) => {
+                form.active_mut().pop();
+            }
+            (KeyCode::Enter, _) => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    form.prev_field();
+                } else if submit_host_form_inner(app, true, form) {
+                    close_modal = true;
+                    status_to_set = Some("host updated".to_string());
+                }
+            }
+            (KeyCode::Up, _) => form.prev_field(),
+            (KeyCode::Down, _) => form.next_field(),
+            (KeyCode::Char(ch), _) => {
+                if !key.modifiers.contains(KeyModifiers::CONTROL) {
+                    form.active_mut().push(ch);
+                }
+            }
+            _ => {}
+        },
+        Modal::DeleteHost(confirm) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Char('n'), _) => close_modal = true,
+            (KeyCode::Char('y'), _) | (KeyCode::Enter, _) => {
+                if submit_delete_inner(app, confirm) {
+                    close_modal = true;
+                    status_to_set = Some("host deleted".to_string());
+                }
+            }
+            _ => {}
+        },
+    }
+
+    if close_modal {
+        app.modal = None;
+        if status_to_set.is_some() {
+            app.selected = 0;
+            app.status = status_to_set;
+        }
+    } else {
+        app.modal = Some(modal);
+    }
+    Ok(Action::None)
+}
+
+fn submit_host_form_inner(app: &mut App, is_edit: bool, form: &mut HostForm) -> bool {
+    let port = match form.port.trim() {
+        "" => None,
+        s => match s.parse::<u16>() {
+            Ok(p) if p > 0 => Some(p),
+            _ => {
+                form.error = Some("Port must be a number between 1 and 65535".to_string());
+                return false;
+            }
+        },
+    };
+
+    let identity_file = match form.identity_file.trim() {
+        "" => None,
+        s => Some(s.to_string()),
+    };
+
+    let tags: Vec<String> = form
+        .tags
+        .split(',')
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let tags = if tags.is_empty() { None } else { Some(tags) };
+
+    let host = match crate::model::Host::new(
+        form.name.trim().to_string(),
+        form.host.trim().to_string(),
+        form.user.trim().to_string(),
+        port,
+        identity_file,
+        None,
+        tags,
+    ) {
+        Ok(h) => h,
+        Err(e) => {
+            form.error = Some(e.to_string());
+            return false;
+        }
+    };
+
+    let mut host = host;
+    if let Some(created_at) = form.created_at {
+        host.created_at = created_at;
+    }
+    host.password_ref = form.password_ref.clone();
+
+    if is_edit {
+        let Some(old_name) = form.original_name.as_ref() else {
+            form.error = Some("Internal error: missing original name".to_string());
+            return false;
+        };
+        if host.name != *old_name && app.store.contains(&host.name) {
+            form.error = Some(format!("Duplicate host name: {}", host.name));
+            return false;
+        }
+        if app.store.remove(old_name).is_none() {
+            form.error = Some(format!("Host not found: {}", old_name));
+            return false;
+        }
+        if let Err(e) = app.store.add(host) {
+            form.error = Some(e);
+            return false;
+        }
+    } else if let Err(e) = app.store.add(host) {
+        form.error = Some(e);
+        return false;
+    }
+
+    if let Err(e) = app.store.save() {
+        form.error = Some(e.to_string());
+        return false;
+    }
+    if let Err(e) = app.store.reload() {
+        form.error = Some(e.to_string());
+        return false;
+    }
+    true
+}
+
+fn add_form_text(form: &HostForm) -> Text<'static> {
+    let active = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let label = Style::default().fg(Color::DarkGray);
+    let value = Style::default().fg(Color::White);
+
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled("Tab", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" next  "),
+        Span::styled(
+            "Shift-Tab",
+            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" prev  "),
+        Span::styled("Enter", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" save  "),
+        Span::styled("Esc", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" cancel"),
+    ]));
+    lines.push(Line::from(""));
+
+    lines.extend(render_add_field("Name", &form.name, form.field == AddField::Name, label, value, active));
+    lines.extend(render_add_field("Host", &form.host, form.field == AddField::Host, label, value, active));
+    lines.extend(render_add_field("User", &form.user, form.field == AddField::User, label, value, active));
+    lines.extend(render_add_field("Port", &form.port, form.field == AddField::Port, label, value, active));
+    lines.extend(render_add_field(
+        "Identity File",
+        &form.identity_file,
+        form.field == AddField::IdentityFile,
+        label,
+        value,
+        active,
+    ));
+    lines.extend(render_add_field("Tags", &form.tags, form.field == AddField::Tags, label, value, active));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("Active: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(form.active_label().to_string(), active),
+        Span::styled("   Tags are comma-separated", Style::default().fg(Color::DarkGray)),
+    ]));
+
+    if let Some(err) = &form.error {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            err.clone(),
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        )));
+    }
+    Text::from(lines)
+}
+
+fn render_host_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &HostForm, title: &str) {
+    let popup = centered_rect(78, 78, area);
+    f.render_widget(Clear, popup);
+    let form_ui = Paragraph::new(add_form_text(form))
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .title(Span::styled(
+                    title,
+                    Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .padding(Padding::new(1, 1, 0, 0)),
+        );
+    f.render_widget(form_ui, popup);
+}
+
+fn render_delete_confirm(f: &mut ratatui::Frame<'_>, area: Rect, confirm: &DeleteConfirm) {
+    let popup = centered_rect(60, 30, area);
+    f.render_widget(Clear, popup);
+    let text = delete_confirm_text(confirm);
+    let ui = Paragraph::new(text)
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .title(Span::styled(
+                    "Delete Host",
+                    Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightRed))
+                .padding(Padding::new(1, 1, 0, 0)),
+        );
+    f.render_widget(ui, popup);
+}
+
+fn delete_confirm_text(confirm: &DeleteConfirm) -> Text<'static> {
+    let mut lines = vec![
+        Line::from("Delete this host?"),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                confirm.name.clone(),
+                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("y", Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD)),
+            Span::raw(" confirm   "),
+            Span::styled("n", Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD)),
+            Span::raw(" cancel   "),
+            Span::styled("Esc", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::raw(" close"),
+        ]),
+    ];
+    if let Some(err) = &confirm.error {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            err.clone(),
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        )));
+    }
+    Text::from(lines)
+}
+
+fn submit_delete_inner(app: &mut App, confirm: &mut DeleteConfirm) -> bool {
+    if app.store.remove(&confirm.name).is_none() {
+        confirm.error = Some(format!("Host not found: {}", confirm.name));
+        return false;
+    }
+    if let Err(e) = app.store.save() {
+        confirm.error = Some(e.to_string());
+        return false;
+    }
+    if let Err(e) = app.store.reload() {
+        confirm.error = Some(e.to_string());
+        return false;
+    }
+    true
+}
+
+fn render_add_field(
+    name: &'static str,
+    val: &str,
+    is_active: bool,
+    label_style: Style,
+    value_style: Style,
+    active_style: Style,
+) -> Vec<Line<'static>> {
+    let prefix = if is_active { "> " } else { "  " };
+    let value = if val.is_empty() { "" } else { val };
+    let label = if is_active {
+        Span::styled(format!("{name}:"), active_style)
+    } else {
+        Span::styled(format!("{name}:"), label_style)
+    };
+    let value = Span::styled(value.to_string(), value_style);
+    vec![Line::from(vec![Span::raw(prefix), label, Span::raw(" "), value])]
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {

@@ -39,7 +39,7 @@ impl HostStore {
         Ok(store)
     }
 
-    fn reload(&mut self) -> Result<()> {
+    pub fn reload(&mut self) -> Result<()> {
         let mut f = File::open(&self.hosts_path)?;
         let mut buf = String::new();
         f.read_to_string(&mut buf)?;
@@ -70,6 +70,10 @@ impl HostStore {
 
     pub fn get(&self, name: &str) -> Option<Host> {
         self.hosts_by_name.get(name).cloned()
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.hosts_by_name.contains_key(name)
     }
 
     pub fn add(&mut self, host: Host) -> std::result::Result<(), String> {
