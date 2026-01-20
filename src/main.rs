@@ -1,6 +1,7 @@
 mod cli;
 mod model;
 mod paths;
+mod runner;
 mod secrets;
 mod ssh;
 mod storage;

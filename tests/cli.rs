@@ -55,6 +55,50 @@ fn add_list_remove_roundtrip() {
 }
 
 #[test]
+fn cmd_add_list_set_remove_run_roundtrip() {
+    let home = tempdir().unwrap();
+
+    sshm(home.path())
+        .args(["cmd", "add", "--name", "hello", "--cli", "/bin/echo hello"])
+        .assert()
+        .success();
+
+    sshm(home.path())
+        .args(["cmd", "list"])
+        .assert()
+        .success()
+        .stdout(contains("hello\t/bin/echo hello"));
+
+    sshm(home.path())
+        .args(["cmd", "show", "hello"])
+        .assert()
+        .success()
+        .stdout(contains("/bin/echo hello"));
+
+    sshm(home.path())
+        .args(["cmd", "set", "hello", "--cli", "/bin/echo hi"])
+        .assert()
+        .success();
+
+    sshm(home.path())
+        .args(["cmd", "run", "hello"])
+        .assert()
+        .success()
+        .stdout(contains("hi"));
+
+    sshm(home.path())
+        .args(["cmd", "remove", "hello"])
+        .assert()
+        .success();
+
+    sshm(home.path())
+        .args(["cmd", "list"])
+        .assert()
+        .success()
+        .stdout(is_empty());
+}
+
+#[test]
 fn refuses_unsafe_permissions() {
     let home = tempdir().unwrap();
     let dir = home.path().join(".config").join("sshm");
@@ -63,6 +107,12 @@ fn refuses_unsafe_permissions() {
 
     sshm(home.path())
         .args(["list"])
+        .assert()
+        .failure()
+        .stderr(contains("Unsafe permissions"));
+
+    sshm(home.path())
+        .args(["cmd", "list"])
         .assert()
         .failure()
         .stderr(contains("Unsafe permissions"));

@@ -1,4 +1,4 @@
-use crate::storage::HostStore;
+use crate::storage::{CommandStore, HostStore};
 use anyhow::Result;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
@@ -25,8 +25,9 @@ pub fn run_tui() -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
     terminal.hide_cursor()?;
 
-    let store = HostStore::load_default()?;
-    let mut app = App::new(store);
+    let host_store = HostStore::load_default()?;
+    let command_store = CommandStore::load_default()?;
+    let mut app = App::new(host_store, command_store);
 
     let res = run_loop(&mut terminal, &mut app);
 
@@ -43,8 +44,16 @@ enum InputMode {
     Search,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActiveView {
+    Hosts,
+    Commands,
+}
+
 struct App {
-    store: HostStore,
+    host_store: HostStore,
+    command_store: CommandStore,
+    active_view: ActiveView,
     search: String,
     selected: usize,
     list_state: ListState,
@@ -56,11 +65,13 @@ struct App {
 }
 
 impl App {
-    fn new(store: HostStore) -> Self {
+    fn new(host_store: HostStore, command_store: CommandStore) -> Self {
         let mut list_state = ListState::default();
         list_state.select(Some(0));
         Self {
-            store,
+            host_store,
+            command_store,
+            active_view: ActiveView::Hosts,
             search: String::new(),
             selected: 0,
             list_state,
@@ -73,7 +84,7 @@ impl App {
     }
 
     fn visible_hosts(&self) -> Vec<crate::model::Host> {
-        let hosts = self.store.list(None);
+        let hosts = self.host_store.list(None);
         if self.search.is_empty() {
             return hosts;
         }
@@ -89,18 +100,40 @@ impl App {
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         scored.into_iter().map(|(_, h)| h).collect()
     }
+
+    fn visible_commands(&self) -> Vec<crate::model::CommandPreset> {
+        let commands = self.command_store.list();
+        if self.search.is_empty() {
+            return commands;
+        }
+        let mut scored: Vec<(i64, crate::model::CommandPreset)> = commands
+            .into_iter()
+            .filter_map(|c| {
+                let text = c.searchable_text();
+                self.matcher
+                    .fuzzy_match(&text, &self.search)
+                    .map(|score| (score, c))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.into_iter().map(|(_, c)| c).collect()
+    }
 }
 
 enum Action {
     None,
     Exit,
     Connect(crate::model::Host),
+    RunCommand(crate::model::CommandPreset),
 }
 
 enum Modal {
     AddHost(HostForm),
     EditHost(HostForm),
     DeleteHost(DeleteConfirm),
+    AddCommand(CommandForm),
+    EditCommand(CommandForm),
+    DeleteCommand(DeleteConfirm),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +242,73 @@ impl HostForm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandField {
+    Name,
+    Cli,
+}
+
+struct CommandForm {
+    field: CommandField,
+    original_name: Option<String>,
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
+    name: String,
+    cli: String,
+    error: Option<String>,
+}
+
+impl CommandForm {
+    fn new_add() -> Self {
+        Self {
+            field: CommandField::Name,
+            original_name: None,
+            created_at: None,
+            name: String::new(),
+            cli: String::new(),
+            error: None,
+        }
+    }
+
+    fn new_edit(command: &crate::model::CommandPreset) -> Self {
+        Self {
+            field: CommandField::Name,
+            original_name: Some(command.name.clone()),
+            created_at: Some(command.created_at),
+            name: command.name.clone(),
+            cli: command.cli.clone(),
+            error: None,
+        }
+    }
+
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            CommandField::Name => CommandField::Cli,
+            CommandField::Cli => CommandField::Name,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            CommandField::Name => CommandField::Cli,
+            CommandField::Cli => CommandField::Name,
+        };
+    }
+
+    fn active_mut(&mut self) -> &mut String {
+        match self.field {
+            CommandField::Name => &mut self.name,
+            CommandField::Cli => &mut self.cli,
+        }
+    }
+
+    fn active_label(&self) -> &'static str {
+        match self.field {
+            CommandField::Name => "Name",
+            CommandField::Cli => "CLI",
+        }
+    }
+}
+
 struct DeleteConfirm {
     name: String,
     error: Option<String>,
@@ -220,10 +320,15 @@ fn run_loop(
 ) -> Result<()> {
     loop {
         let hosts = app.visible_hosts();
-        if app.selected >= hosts.len() && !hosts.is_empty() {
-            app.selected = hosts.len() - 1;
+        let commands = app.visible_commands();
+        let active_len = match app.active_view {
+            ActiveView::Hosts => hosts.len(),
+            ActiveView::Commands => commands.len(),
+        };
+        if app.selected >= active_len && active_len > 0 {
+            app.selected = active_len - 1;
         }
-        app.list_state.select(if hosts.is_empty() {
+        app.list_state.select(if active_len == 0 {
             None
         } else {
             Some(app.selected)
@@ -255,13 +360,16 @@ fn run_loop(
                 .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
                 .split(chunks[1]);
 
-            let items: Vec<ListItem> = hosts.iter().map(host_list_item).collect();
+            let (list_title, items): (&str, Vec<ListItem>) = match app.active_view {
+                ActiveView::Hosts => ("Hosts", hosts.iter().map(host_list_item).collect()),
+                ActiveView::Commands => ("Commands", commands.iter().map(command_list_item).collect()),
+            };
 
             let list = List::new(items)
                 .block(
                     Block::default()
                         .title(Span::styled(
-                            "Hosts",
+                            list_title,
                             Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
                         ))
                         .borders(Borders::ALL)
@@ -277,7 +385,10 @@ fn run_loop(
                 .highlight_symbol("▶ ");
             f.render_stateful_widget(list, main[0], &mut app.list_state);
 
-            let detail = selected_detail_text(hosts.get(app.selected));
+            let detail = match app.active_view {
+                ActiveView::Hosts => selected_host_detail_text(hosts.get(app.selected)),
+                ActiveView::Commands => selected_command_detail_text(commands.get(app.selected)),
+            };
             let detail = Paragraph::new(detail)
                 .wrap(Wrap { trim: false })
                 .block(
@@ -309,14 +420,25 @@ fn run_loop(
                 match modal {
                     Modal::AddHost(form) => render_host_form(f, area, form, "Add Host"),
                     Modal::EditHost(form) => render_host_form(f, area, form, "Edit Host"),
-                    Modal::DeleteHost(confirm) => render_delete_confirm(f, area, confirm),
+                    Modal::DeleteHost(confirm) => {
+                        render_delete_confirm(f, area, confirm, "Delete Host", "Delete this host?")
+                    }
+                    Modal::AddCommand(form) => render_command_form(f, area, form, "Add Command"),
+                    Modal::EditCommand(form) => render_command_form(f, area, form, "Edit Command"),
+                    Modal::DeleteCommand(confirm) => render_delete_confirm(
+                        f,
+                        area,
+                        confirm,
+                        "Delete Command",
+                        "Delete this command?",
+                    ),
                 }
             }
         })?;
 
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
-                match handle_key(app, key, &hosts)? {
+                match handle_key(app, key, &hosts, &commands)? {
                     Action::None => {}
                     Action::Exit => return Ok(()),
                     Action::Connect(host) => {
@@ -333,13 +455,32 @@ fn run_loop(
                             Err(e) => app.status = Some(e.to_string()),
                         }
                     }
+                    Action::RunCommand(command) => {
+                        disable_raw_mode()?;
+                        execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+                        terminal.show_cursor()?;
+                        let res = crate::runner::run_cli(&command.cli).map(|_| ());
+                        execute!(terminal.backend_mut(), EnterAlternateScreen)?;
+                        enable_raw_mode()?;
+                        terminal.hide_cursor()?;
+                        terminal.clear()?;
+                        match res {
+                            Ok(()) => app.status = Some("command finished".to_string()),
+                            Err(e) => app.status = Some(e.to_string()),
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-fn handle_key(app: &mut App, key: KeyEvent, hosts: &[crate::model::Host]) -> Result<Action> {
+fn handle_key(
+    app: &mut App,
+    key: KeyEvent,
+    hosts: &[crate::model::Host],
+    commands: &[crate::model::CommandPreset],
+) -> Result<Action> {
     if app.modal.is_some() {
         return handle_modal_key(app, key);
     }
@@ -363,13 +504,36 @@ fn handle_key(app: &mut App, key: KeyEvent, hosts: &[crate::model::Host]) -> Res
             }
         }
         (KeyCode::Down, _) => {
-            if app.selected + 1 < hosts.len() {
+            let active_len = match app.active_view {
+                ActiveView::Hosts => hosts.len(),
+                ActiveView::Commands => commands.len(),
+            };
+            if app.selected + 1 < active_len {
                 app.selected += 1;
             }
         }
         (KeyCode::Enter, _) => {
-            if let Some(h) = hosts.get(app.selected).cloned() {
-                return Ok(Action::Connect(h));
+            match app.active_view {
+                ActiveView::Hosts => {
+                    if let Some(h) = hosts.get(app.selected).cloned() {
+                        return Ok(Action::Connect(h));
+                    }
+                }
+                ActiveView::Commands => {
+                    if let Some(c) = commands.get(app.selected).cloned() {
+                        return Ok(Action::RunCommand(c));
+                    }
+                }
+            }
+        }
+        (KeyCode::Tab, _) => {
+            if app.input_mode == InputMode::Normal && !app.show_help {
+                app.active_view = match app.active_view {
+                    ActiveView::Hosts => ActiveView::Commands,
+                    ActiveView::Commands => ActiveView::Hosts,
+                };
+                app.selected = 0;
+                app.status = None;
             }
         }
         (KeyCode::Char('/'), _) => {
@@ -377,26 +541,53 @@ fn handle_key(app: &mut App, key: KeyEvent, hosts: &[crate::model::Host]) -> Res
         }
         (KeyCode::Char('a'), _) => {
             if app.input_mode == InputMode::Normal && !app.show_help {
-                app.modal = Some(Modal::AddHost(HostForm::new_add()));
+                app.modal = Some(match app.active_view {
+                    ActiveView::Hosts => Modal::AddHost(HostForm::new_add()),
+                    ActiveView::Commands => Modal::AddCommand(CommandForm::new_add()),
+                });
                 app.status = None;
             }
         }
         (KeyCode::Char('e'), _) => {
             if app.input_mode == InputMode::Normal && !app.show_help {
-                if let Some(host) = hosts.get(app.selected) {
-                    app.modal = Some(Modal::EditHost(HostForm::new_edit(host)));
-                    app.status = None;
+                match app.active_view {
+                    ActiveView::Hosts => {
+                        if let Some(host) = hosts.get(app.selected) {
+                            app.modal = Some(Modal::EditHost(HostForm::new_edit(host)));
+                            app.status = None;
+                        }
+                    }
+                    ActiveView::Commands => {
+                        if let Some(command) = commands.get(app.selected) {
+                            app.modal =
+                                Some(Modal::EditCommand(CommandForm::new_edit(command)));
+                            app.status = None;
+                        }
+                    }
                 }
             }
         }
         (KeyCode::Char('d'), _) => {
             if app.input_mode == InputMode::Normal && !app.show_help {
-                if let Some(host) = hosts.get(app.selected) {
-                    app.modal = Some(Modal::DeleteHost(DeleteConfirm {
-                        name: host.name.clone(),
-                        error: None,
-                    }));
-                    app.status = None;
+                match app.active_view {
+                    ActiveView::Hosts => {
+                        if let Some(host) = hosts.get(app.selected) {
+                            app.modal = Some(Modal::DeleteHost(DeleteConfirm {
+                                name: host.name.clone(),
+                                error: None,
+                            }));
+                            app.status = None;
+                        }
+                    }
+                    ActiveView::Commands => {
+                        if let Some(command) = commands.get(app.selected) {
+                            app.modal = Some(Modal::DeleteCommand(DeleteConfirm {
+                                name: command.name.clone(),
+                                error: None,
+                            }));
+                            app.status = None;
+                        }
+                    }
                 }
             }
         }
@@ -465,7 +656,24 @@ fn host_list_item(host: &crate::model::Host) -> ListItem<'_> {
     ListItem::new(Text::from(vec![line1, line2]))
 }
 
-fn selected_detail_text(host: Option<&crate::model::Host>) -> Text<'static> {
+fn command_list_item(command: &crate::model::CommandPreset) -> ListItem<'_> {
+    let line1 = Line::from(vec![
+        Span::raw("  "),
+        Span::styled(
+            command.name.clone(),
+            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+        ),
+    ]);
+
+    let line2 = Line::from(vec![
+        Span::raw("  "),
+        Span::styled(command.cli.clone(), Style::default().fg(Color::Gray)),
+    ]);
+
+    ListItem::new(Text::from(vec![line1, line2]))
+}
+
+fn selected_host_detail_text(host: Option<&crate::model::Host>) -> Text<'static> {
     let Some(host) = host else {
         return Text::from(vec![
             Line::from(Span::styled(
@@ -525,6 +733,40 @@ fn selected_detail_text(host: Option<&crate::model::Host>) -> Text<'static> {
     Text::from(lines)
 }
 
+fn selected_command_detail_text(command: Option<&crate::model::CommandPreset>) -> Text<'static> {
+    let Some(command) = command else {
+        return Text::from(vec![
+            Line::from(Span::styled(
+                "No commands",
+                Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from("Use `sshm cmd add --name ... --cli ...` to create your first entry."),
+        ]);
+    };
+
+    let mut lines = Vec::new();
+    lines.push(Line::from(Span::styled(
+        command.name.clone(),
+        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("Created: ", Style::default().fg(Color::DarkGray)),
+        Span::raw(format!("{}", command.created_at)),
+    ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "CLI",
+        Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(Span::styled(
+        command.cli.clone(),
+        Style::default().fg(Color::Gray),
+    )));
+    Text::from(lines)
+}
+
 fn ssh_command_preview(host: &crate::model::Host) -> String {
     let mut parts = vec!["ssh".to_string()];
     if let Some(port) = host.port {
@@ -547,12 +789,22 @@ fn bottom_line(app: &App) -> Line<'static> {
         ]);
     }
 
+    let enter_action = match app.active_view {
+        ActiveView::Hosts => "connect",
+        ActiveView::Commands => "run",
+    };
     let base = match app.input_mode {
-        InputMode::Normal => "↑/↓ navigate   Enter connect   a add   e edit   d delete   / search   ? help   Esc exit",
-        InputMode::Search => "Type to search   Backspace delete   Esc done   Enter connect",
+        InputMode::Normal => format!(
+            "↑/↓ navigate   Enter {}   Tab switch   a add   e edit   d delete   / search   ? help   Esc exit",
+            enter_action
+        ),
+        InputMode::Search => format!(
+            "Type to search   Backspace delete   Esc done   Enter {}",
+            enter_action
+        ),
     };
 
-    let mut spans = vec![Span::raw(base.to_string())];
+    let mut spans = vec![Span::raw(base)];
     if let Some(status) = &app.status {
         spans.push(Span::raw("   |   "));
         spans.push(Span::styled(
@@ -567,10 +819,11 @@ fn help_text() -> Text<'static> {
     Text::from(vec![
         Line::from("Navigation"),
         Line::from("  ↑/↓      Move selection"),
-        Line::from("  Enter    Connect (spawns system ssh)"),
-        Line::from("  a        Add host"),
-        Line::from("  e        Edit selected host"),
-        Line::from("  d        Delete selected host"),
+        Line::from("  Enter    Connect (Hosts view) / Run (Commands view)"),
+        Line::from("  Tab      Switch Hosts/Commands"),
+        Line::from("  a        Add entry"),
+        Line::from("  e        Edit selected entry"),
+        Line::from("  d        Delete selected entry"),
         Line::from(""),
         Line::from("Search"),
         Line::from("  /        Enter search mode"),
@@ -596,8 +849,15 @@ fn search_line(app: &App) -> Line<'static> {
         InputMode::Normal => app.search.clone(),
         InputMode::Search => format!("/{}", app.search),
     };
+    let view = match app.active_view {
+        ActiveView::Hosts => "Hosts",
+        ActiveView::Commands => "Commands",
+    };
     Line::from(vec![
         Span::styled(mode.to_string(), mode_style),
+        Span::raw("  "),
+        Span::styled("View: ", Style::default().fg(Color::DarkGray)),
+        Span::raw(view),
         Span::raw("  "),
         Span::styled("Query: ", Style::default().fg(Color::DarkGray)),
         Span::raw(query),
@@ -607,6 +867,8 @@ fn search_line(app: &App) -> Line<'static> {
         Span::styled("e edit", Style::default().fg(Color::DarkGray)),
         Span::raw("  "),
         Span::styled("d delete", Style::default().fg(Color::DarkGray)),
+        Span::raw("  "),
+        Span::styled("Tab switch", Style::default().fg(Color::DarkGray)),
         Span::raw("  "),
         Span::styled("? help", Style::default().fg(Color::DarkGray)),
     ])
@@ -674,9 +936,68 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) -> Result<Action> {
             (KeyCode::Esc, _) => close_modal = true,
             (KeyCode::Char('n'), _) => close_modal = true,
             (KeyCode::Char('y'), _) | (KeyCode::Enter, _) => {
-                if submit_delete_inner(app, confirm) {
+                if submit_delete_host_inner(app, confirm) {
                     close_modal = true;
                     status_to_set = Some("host deleted".to_string());
+                }
+            }
+            _ => {}
+        },
+        Modal::AddCommand(form) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Tab, _) => form.next_field(),
+            (KeyCode::BackTab, _) => form.prev_field(),
+            (KeyCode::Backspace, _) => {
+                form.active_mut().pop();
+            }
+            (KeyCode::Enter, _) => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    form.prev_field();
+                } else if submit_command_form_inner(app, false, form) {
+                    close_modal = true;
+                    status_to_set = Some("command saved".to_string());
+                }
+            }
+            (KeyCode::Up, _) => form.prev_field(),
+            (KeyCode::Down, _) => form.next_field(),
+            (KeyCode::Char(ch), _) => {
+                if !key.modifiers.contains(KeyModifiers::CONTROL) {
+                    form.active_mut().push(ch);
+                }
+            }
+            _ => {}
+        },
+        Modal::EditCommand(form) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Tab, _) => form.next_field(),
+            (KeyCode::BackTab, _) => form.prev_field(),
+            (KeyCode::Backspace, _) => {
+                form.active_mut().pop();
+            }
+            (KeyCode::Enter, _) => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    form.prev_field();
+                } else if submit_command_form_inner(app, true, form) {
+                    close_modal = true;
+                    status_to_set = Some("command updated".to_string());
+                }
+            }
+            (KeyCode::Up, _) => form.prev_field(),
+            (KeyCode::Down, _) => form.next_field(),
+            (KeyCode::Char(ch), _) => {
+                if !key.modifiers.contains(KeyModifiers::CONTROL) {
+                    form.active_mut().push(ch);
+                }
+            }
+            _ => {}
+        },
+        Modal::DeleteCommand(confirm) => match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => close_modal = true,
+            (KeyCode::Char('n'), _) => close_modal = true,
+            (KeyCode::Char('y'), _) | (KeyCode::Enter, _) => {
+                if submit_delete_command_inner(app, confirm) {
+                    close_modal = true;
+                    status_to_set = Some("command deleted".to_string());
                 }
             }
             _ => {}
@@ -747,28 +1068,78 @@ fn submit_host_form_inner(app: &mut App, is_edit: bool, form: &mut HostForm) -> 
             form.error = Some("Internal error: missing original name".to_string());
             return false;
         };
-        if host.name != *old_name && app.store.contains(&host.name) {
+        if host.name != *old_name && app.host_store.contains(&host.name) {
             form.error = Some(format!("Duplicate host name: {}", host.name));
             return false;
         }
-        if app.store.remove(old_name).is_none() {
+        if app.host_store.remove(old_name).is_none() {
             form.error = Some(format!("Host not found: {}", old_name));
             return false;
         }
-        if let Err(e) = app.store.add(host) {
+        if let Err(e) = app.host_store.add(host) {
             form.error = Some(e);
             return false;
         }
-    } else if let Err(e) = app.store.add(host) {
+    } else if let Err(e) = app.host_store.add(host) {
         form.error = Some(e);
         return false;
     }
 
-    if let Err(e) = app.store.save() {
+    if let Err(e) = app.host_store.save() {
         form.error = Some(e.to_string());
         return false;
     }
-    if let Err(e) = app.store.reload() {
+    if let Err(e) = app.host_store.reload() {
+        form.error = Some(e.to_string());
+        return false;
+    }
+    true
+}
+
+fn submit_command_form_inner(app: &mut App, is_edit: bool, form: &mut CommandForm) -> bool {
+    let command = match crate::model::CommandPreset::new(
+        form.name.trim().to_string(),
+        form.cli.trim().to_string(),
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            form.error = Some(e.to_string());
+            return false;
+        }
+    };
+
+    let mut command = command;
+    if let Some(created_at) = form.created_at {
+        command.created_at = created_at;
+    }
+
+    if is_edit {
+        let Some(old_name) = form.original_name.as_ref() else {
+            form.error = Some("Internal error: missing original name".to_string());
+            return false;
+        };
+        if command.name != *old_name && app.command_store.contains(&command.name) {
+            form.error = Some(format!("Duplicate command name: {}", command.name));
+            return false;
+        }
+        if app.command_store.remove(old_name).is_none() {
+            form.error = Some(format!("Command not found: {}", old_name));
+            return false;
+        }
+        if let Err(e) = app.command_store.add(command) {
+            form.error = Some(e);
+            return false;
+        }
+    } else if let Err(e) = app.command_store.add(command) {
+        form.error = Some(e);
+        return false;
+    }
+
+    if let Err(e) = app.command_store.save() {
+        form.error = Some(e.to_string());
+        return false;
+    }
+    if let Err(e) = app.command_store.reload() {
         form.error = Some(e.to_string());
         return false;
     }
@@ -845,16 +1216,94 @@ fn render_host_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &HostForm, tit
     f.render_widget(form_ui, popup);
 }
 
-fn render_delete_confirm(f: &mut ratatui::Frame<'_>, area: Rect, confirm: &DeleteConfirm) {
+fn command_form_text(form: &CommandForm) -> Text<'static> {
+    let active = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let label = Style::default().fg(Color::DarkGray);
+    let value = Style::default().fg(Color::White);
+
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled("Tab", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" next  "),
+        Span::styled(
+            "Shift-Tab",
+            Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" prev  "),
+        Span::styled("Enter", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" save  "),
+        Span::styled("Esc", Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD)),
+        Span::raw(" cancel"),
+    ]));
+    lines.push(Line::from(""));
+
+    lines.extend(render_add_field(
+        "Name",
+        &form.name,
+        form.field == CommandField::Name,
+        label,
+        value,
+        active,
+    ));
+    lines.extend(render_add_field(
+        "CLI",
+        &form.cli,
+        form.field == CommandField::Cli,
+        label,
+        value,
+        active,
+    ));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("Active: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(form.active_label().to_string(), active),
+    ]));
+
+    if let Some(err) = &form.error {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            err.clone(),
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        )));
+    }
+    Text::from(lines)
+}
+
+fn render_command_form(f: &mut ratatui::Frame<'_>, area: Rect, form: &CommandForm, title: &str) {
+    let popup = centered_rect(78, 55, area);
+    f.render_widget(Clear, popup);
+    let form_ui = Paragraph::new(command_form_text(form))
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .title(Span::styled(
+                    title,
+                    Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .padding(Padding::new(1, 1, 0, 0)),
+        );
+    f.render_widget(form_ui, popup);
+}
+
+fn render_delete_confirm(
+    f: &mut ratatui::Frame<'_>,
+    area: Rect,
+    confirm: &DeleteConfirm,
+    title: &str,
+    prompt: &str,
+) {
     let popup = centered_rect(60, 30, area);
     f.render_widget(Clear, popup);
-    let text = delete_confirm_text(confirm);
+    let text = delete_confirm_text(confirm, prompt);
     let ui = Paragraph::new(text)
         .wrap(Wrap { trim: false })
         .block(
             Block::default()
                 .title(Span::styled(
-                    "Delete Host",
+                    title,
                     Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
                 ))
                 .borders(Borders::ALL)
@@ -864,9 +1313,9 @@ fn render_delete_confirm(f: &mut ratatui::Frame<'_>, area: Rect, confirm: &Delet
     f.render_widget(ui, popup);
 }
 
-fn delete_confirm_text(confirm: &DeleteConfirm) -> Text<'static> {
+fn delete_confirm_text(confirm: &DeleteConfirm, prompt: &str) -> Text<'static> {
     let mut lines = vec![
-        Line::from("Delete this host?"),
+        Line::from(prompt.to_string()),
         Line::from(""),
         Line::from(vec![
             Span::styled(
@@ -894,16 +1343,32 @@ fn delete_confirm_text(confirm: &DeleteConfirm) -> Text<'static> {
     Text::from(lines)
 }
 
-fn submit_delete_inner(app: &mut App, confirm: &mut DeleteConfirm) -> bool {
-    if app.store.remove(&confirm.name).is_none() {
+fn submit_delete_host_inner(app: &mut App, confirm: &mut DeleteConfirm) -> bool {
+    if app.host_store.remove(&confirm.name).is_none() {
         confirm.error = Some(format!("Host not found: {}", confirm.name));
         return false;
     }
-    if let Err(e) = app.store.save() {
+    if let Err(e) = app.host_store.save() {
         confirm.error = Some(e.to_string());
         return false;
     }
-    if let Err(e) = app.store.reload() {
+    if let Err(e) = app.host_store.reload() {
+        confirm.error = Some(e.to_string());
+        return false;
+    }
+    true
+}
+
+fn submit_delete_command_inner(app: &mut App, confirm: &mut DeleteConfirm) -> bool {
+    if app.command_store.remove(&confirm.name).is_none() {
+        confirm.error = Some(format!("Command not found: {}", confirm.name));
+        return false;
+    }
+    if let Err(e) = app.command_store.save() {
+        confirm.error = Some(e.to_string());
+        return false;
+    }
+    if let Err(e) = app.command_store.reload() {
         confirm.error = Some(e.to_string());
         return false;
     }

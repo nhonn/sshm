@@ -14,3 +14,6 @@ pub fn secrets_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("secrets.json"))
 }
 
+pub fn commands_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("commands.json"))
+}

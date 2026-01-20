@@ -1,4 +1,4 @@
-use crate::model::Host;
+use crate::model::{CommandPreset, Host};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +12,11 @@ use std::{
 #[derive(Debug, Serialize, Deserialize)]
 struct HostsFile {
     hosts: Vec<Host>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CommandsFile {
+    commands: Vec<CommandPreset>,
 }
 
 pub struct HostStore {
@@ -86,6 +91,83 @@ impl HostStore {
 
     pub fn remove(&mut self, name: &str) -> Option<Host> {
         self.hosts_by_name.remove(name)
+    }
+}
+
+pub struct CommandStore {
+    config_dir: PathBuf,
+    commands_path: PathBuf,
+    commands_by_name: BTreeMap<String, CommandPreset>,
+}
+
+impl CommandStore {
+    pub fn load_default() -> Result<Self> {
+        let config_dir = crate::paths::config_dir()?;
+        let commands_path = crate::paths::commands_path()?;
+        ensure_dir(&config_dir)?;
+        if !commands_path.exists() {
+            write_atomic_json(&commands_path, &CommandsFile { commands: vec![] })?;
+        }
+        ensure_safe_file(&commands_path)?;
+
+        let mut store = Self {
+            config_dir,
+            commands_path,
+            commands_by_name: BTreeMap::new(),
+        };
+        store.reload()?;
+        Ok(store)
+    }
+
+    pub fn reload(&mut self) -> Result<()> {
+        let mut f = File::open(&self.commands_path)?;
+        let mut buf = String::new();
+        f.read_to_string(&mut buf)?;
+        let parsed: CommandsFile = serde_json::from_str(&buf).context("Invalid commands.json")?;
+        let mut map = BTreeMap::new();
+        for c in parsed.commands {
+            map.insert(c.name.clone(), c);
+        }
+        self.commands_by_name = map;
+        Ok(())
+    }
+
+    pub fn save(&self) -> Result<()> {
+        ensure_dir(&self.config_dir)?;
+        let commands: Vec<CommandPreset> = self.commands_by_name.values().cloned().collect();
+        write_atomic_json(&self.commands_path, &CommandsFile { commands })?;
+        ensure_safe_file(&self.commands_path)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<CommandPreset> {
+        self.commands_by_name.values().cloned().collect()
+    }
+
+    pub fn get(&self, name: &str) -> Option<CommandPreset> {
+        self.commands_by_name.get(name).cloned()
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.commands_by_name.contains_key(name)
+    }
+
+    pub fn add(&mut self, command: CommandPreset) -> std::result::Result<(), String> {
+        if self.commands_by_name.contains_key(&command.name) {
+            return Err(format!("Duplicate command name: {}", command.name));
+        }
+        self.commands_by_name
+            .insert(command.name.clone(), command);
+        Ok(())
+    }
+
+    pub fn upsert(&mut self, command: CommandPreset) {
+        self.commands_by_name
+            .insert(command.name.clone(), command);
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<CommandPreset> {
+        self.commands_by_name.remove(name)
     }
 }
 

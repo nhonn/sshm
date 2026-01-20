@@ -66,6 +66,33 @@ impl Host {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommandPreset {
+    pub name: String,
+    pub cli: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl CommandPreset {
+    pub fn new(name: String, cli: String) -> Result<Self> {
+        if name.trim().is_empty() {
+            return Err(anyhow!("name is required"));
+        }
+        if cli.trim().is_empty() {
+            return Err(anyhow!("cli is required"));
+        }
+        Ok(Self {
+            name,
+            cli,
+            created_at: Utc::now(),
+        })
+    }
+
+    pub fn searchable_text(&self) -> String {
+        format!("{} {}", self.name, self.cli)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +147,19 @@ mod tests {
         let json = serde_json::to_string(&host).unwrap();
         let parsed: Host = serde_json::from_str(&json).unwrap();
         assert_eq!(host, parsed);
+    }
+
+    #[test]
+    fn command_preset_new_validates_required_fields() {
+        assert!(CommandPreset::new("".to_string(), "/bin/echo hi".to_string()).is_err());
+        assert!(CommandPreset::new("hi".to_string(), "".to_string()).is_err());
+    }
+
+    #[test]
+    fn command_preset_json_roundtrip() {
+        let preset = CommandPreset::new("hello".to_string(), "/bin/echo hello".to_string()).unwrap();
+        let json = serde_json::to_string(&preset).unwrap();
+        let parsed: CommandPreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(preset, parsed);
     }
 }

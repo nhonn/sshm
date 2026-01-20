@@ -1,4 +1,7 @@
-use crate::{storage::HostStore, tui::run_tui};
+use crate::{
+    storage::{CommandStore, HostStore},
+    tui::run_tui,
+};
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
 
@@ -31,10 +34,33 @@ enum Command {
         #[arg(long)]
         tag: Vec<String>,
     },
+    Cmd {
+        #[command(subcommand)]
+        command: CmdCommand,
+    },
     Password {
         #[command(subcommand)]
         command: PasswordCommand,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum CmdCommand {
+    Add {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        cli: String,
+    },
+    List,
+    Show { name: String },
+    Set {
+        name: String,
+        #[arg(long)]
+        cli: String,
+    },
+    Remove { name: String },
+    Run { name: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -100,6 +126,58 @@ pub fn run() -> Result<()> {
             store.save()?;
             Ok(())
         }
+        Some(Command::Cmd { command }) => match command {
+            CmdCommand::Add { name, cli } => {
+                let mut store = CommandStore::load_default()?;
+                let preset = crate::model::CommandPreset::new(name, cli)?;
+                store.add(preset).map_err(|e| anyhow!(e))?;
+                store.save()?;
+                Ok(())
+            }
+            CmdCommand::List => {
+                let store = CommandStore::load_default()?;
+                for preset in store.list() {
+                    println!("{}\t{}", preset.name, preset.cli);
+                }
+                Ok(())
+            }
+            CmdCommand::Show { name } => {
+                let store = CommandStore::load_default()?;
+                let preset = store
+                    .get(&name)
+                    .with_context(|| format!("Command not found: {}", name))?;
+                println!("{}", preset.cli);
+                Ok(())
+            }
+            CmdCommand::Set { name, cli } => {
+                let mut store = CommandStore::load_default()?;
+                let existing = store
+                    .get(&name)
+                    .with_context(|| format!("Command not found: {}", name))?;
+                store.upsert(crate::model::CommandPreset {
+                    name,
+                    cli,
+                    created_at: existing.created_at,
+                });
+                store.save()?;
+                Ok(())
+            }
+            CmdCommand::Remove { name } => {
+                let mut store = CommandStore::load_default()?;
+                store
+                    .remove(&name)
+                    .with_context(|| format!("Command not found: {}", name))?;
+                store.save()?;
+                Ok(())
+            }
+            CmdCommand::Run { name } => {
+                let store = CommandStore::load_default()?;
+                let preset = store
+                    .get(&name)
+                    .with_context(|| format!("Command not found: {}", name))?;
+                crate::runner::run_cli(&preset.cli).map(|_| ())
+            }
+        },
         Some(Command::Password { command }) => match command {
             PasswordCommand::Set { name } => {
                 let store = HostStore::load_default()?;
